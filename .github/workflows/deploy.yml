@@ -1,0 +1,97 @@
+name: Deploy Hostinger
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "public/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Apenas simular o envio (não altera o servidor)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-hostinger
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validar simulador
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verificar arquivos obrigatórios
+        run: |
+          for f in public/index.html public/.htaccess public/robots.txt; do
+            test -s "$f" || { echo "::error file=$f::Arquivo ausente ou vazio"; exit 1; }
+          done
+
+      - name: Validar HTML
+        run: npx --yes html-validate@8 public/index.html
+
+      - name: Verificar sintaxe do JavaScript
+        run: |
+          python3 - <<'EOF'
+          import re, pathlib
+          html = pathlib.Path("public/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+          assert scripts, "Nenhum <script> inline encontrado"
+          pathlib.Path("/tmp/app.js").write_text("\n".join(scripts), encoding="utf-8")
+          EOF
+          node --check /tmp/app.js
+
+  deploy:
+    name: Enviar para Hostinger (FTP)
+    needs: validate
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Conferir configuração
+        id: cfg
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$FTP_SERVER" ] && missing="$missing FTP_SERVER"
+          [ -z "$FTP_USERNAME" ] && missing="$missing FTP_USERNAME"
+          [ -z "$FTP_PASSWORD" ] && missing="$missing FTP_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::warning::Deploy ignorado. Secrets não configurados:$missing (veja o README)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publicar via FTP
+        if: steps.cfg.outputs.ready == 'true'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          port: ${{ vars.FTP_PORT || 21 }}
+          protocol: ${{ vars.FTP_PROTOCOL || 'ftp' }}
+          local-dir: ./public/
+          server-dir: ${{ vars.FTP_SERVER_DIR || './' }}
+          dry-run: ${{ inputs.dry_run || false }}
+          log-level: standard
+
+      - name: Testar site publicado
+        if: steps.cfg.outputs.ready == 'true' && vars.SITE_URL != '' && !inputs.dry_run
+        run: |
+          sleep 5
+          code=$(curl -s -o /tmp/page.html -w '%{http_code}' "${{ vars.SITE_URL }}")
+          echo "HTTP $code"
+          test "$code" = "200" || { echo "::error::Site respondeu HTTP $code"; exit 1; }
+          grep -q "Simulador B2B | Creative Box" /tmp/page.html || { echo "::error::Página publicada não é o simulador (verifique FTP_SERVER_DIR ou limpe o cache da CDN)"; exit 1; }
+          echo "::notice::Publicado em ${{ vars.SITE_URL }}"
