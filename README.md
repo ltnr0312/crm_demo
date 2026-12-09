@@ -2,7 +2,7 @@
 
 Simulador comercial interativo para reuniões com clientes. Ele mostra a jornada de um comprador B2B, da landing page de captação até a oportunidade qualificada no WhatsApp do vendedor e no CRM.
 
-- **Produção:** `https://demo.creativebox.com.br` (subdomínio na Hostinger)
+- **Produção:** https://crmdemo.creativebox.com.br (subdomínio na Hostinger, via Git)
 - **Stack:** um único `index.html` estático (HTML, CSS e JS puros, sem build e sem dependências)
 - **Dados:** 100% fictícios. Nada é enviado ou armazenado fora do navegador.
 
@@ -14,7 +14,8 @@ public/              → tudo que vai para o servidor
   .htaccess          → noindex + sem cache no HTML
   robots.txt         → bloqueia buscadores no subdomínio
 .github/workflows/
-  deploy.yml         → validação + deploy via FTP na Hostinger
+  deploy.yml         → validação + publicação da branch deploy
+.htaccess            → fallback: se a Hostinger publicar a main, serve public/ e bloqueia o resto
 .htmlvalidate.json   → regras do validador de HTML usado no CI
 ```
 
@@ -39,51 +40,41 @@ python3 -m http.server 8080 --directory public
 
 Atalhos: `S` simular · `R` reiniciar · `1`/`2`/`3` exemplos · `P` roteiro · `F` tela cheia.
 
-## Deploy (GitHub Actions → Hostinger)
+## Deploy (GitHub Actions → Hostinger Git)
 
-O workflow [`deploy.yml`](.github/workflows/deploy.yml) roda a cada push na `main` que altere `public/**`, ou manualmente em **Actions → Deploy Hostinger → Run workflow** (com opção de *dry run*).
+```
+push na main ──► validate ──► publish: branch "deploy" = conteúdo de public/ ──► Hostinger Git ──► crmdemo.creativebox.com.br
+```
+
+O workflow [`deploy.yml`](.github/workflows/deploy.yml) roda a cada push na `main` que altere `public/**`, ou manualmente em **Actions → Deploy Hostinger → Run workflow**.
 
 1. **validate**: confere os arquivos obrigatórios, valida o HTML e checa a sintaxe do JavaScript.
-2. **deploy**: envia `public/` por FTP. Só os arquivos alterados são enviados.
-3. **smoke test**: se `SITE_URL` estiver definido, confirma que o site responde 200 com o simulador.
+2. **publish**:
+   - copia `public/` para a raiz da branch **`deploy`**, sem README nem workflows (só faz commit se algo mudou);
+   - aciona o webhook da Hostinger, se configurado;
+   - testa se o site responde com o simulador.
 
-Enquanto os secrets não estiverem configurados, o deploy é **ignorado com um aviso** e o workflow não falha.
+> Edite sempre a `main`. A branch `deploy` é gerada automaticamente; não edite à mão.
 
-### 1. Preparar a Hostinger (uma vez)
+### Configurar na Hostinger (uma vez)
 
-1. hPanel → **Domínios → Subdomínios**: crie `demo` (pasta, por exemplo, `public_html/demo`).
-2. hPanel → **Arquivos → Contas FTP**: crie uma conta FTP **restrita à pasta do subdomínio**, por exemplo `public_html/demo`. Assim o deploy nunca toca no site principal.
-3. Anote o **host FTP** (ex.: `ftp.creativebox.com.br` ou o IP mostrado no hPanel), o **usuário** e a **senha**.
-4. Confirme o SSL do subdomínio em **Segurança → SSL**.
+1. hPanel → site **crmdemo.creativebox.com.br** → **Avançado → Git**.
+2. Repositório: `https://github.com/ltnr0312/crm_demo.git` · Branch: **`deploy`** · Diretório: vazio (raiz do subdomínio).
+   - Se já existe um repositório configurado com a `main`, remova-o e crie de novo com a `deploy`. A Hostinger exige a pasta vazia, então apague os arquivos antigos pelo Gerenciador de Arquivos.
+   - Se preferir manter a `main`, também funciona: o `.htaccess` da raiz serve `public/` e bloqueia README e arquivos do repositório.
+3. Clique em **Deploy** uma vez.
+4. **Deploy automático:** na mesma tela, ative **Auto Deployment** e copie a URL do webhook. Use uma das opções:
+   - GitHub → **Settings → Webhooks → Add webhook**, cole a URL e escolha o evento *Just the push event*; ou
+   - `gh secret set HOSTINGER_WEBHOOK_URL`, para que o próprio workflow chame a URL após publicar.
 
-### 2. Configurar o GitHub
+### Variáveis opcionais
 
-Em **Settings → Secrets and variables → Actions**:
-
-| Tipo     | Nome             | Valor                                                                 |
-|----------|------------------|-----------------------------------------------------------------------|
-| Secret   | `FTP_SERVER`     | host FTP da Hostinger                                                 |
-| Secret   | `FTP_USERNAME`   | usuário da conta FTP                                                  |
-| Secret   | `FTP_PASSWORD`   | senha da conta FTP                                                    |
-| Variable | `FTP_SERVER_DIR` | `./` se a conta FTP já é restrita à pasta; senão, ex.: `public_html/demo/` (sempre terminando em `/`) |
-| Variable | `SITE_URL`       | `https://demo.creativebox.com.br` (opcional, ativa o smoke test)      |
-| Variable | `FTP_PROTOCOL`   | opcional: `ftp` (padrão) ou `ftps`                                    |
-| Variable | `FTP_PORT`       | opcional: `21` (padrão)                                               |
-
-Pelo terminal:
-
-```bash
-gh secret set FTP_SERVER
-gh secret set FTP_USERNAME
-gh secret set FTP_PASSWORD
-gh variable set FTP_SERVER_DIR --body "./"
-gh variable set SITE_URL --body "https://demo.creativebox.com.br"
-gh workflow run deploy.yml -f dry_run=true   # teste sem alterar o servidor
-gh workflow run deploy.yml                   # deploy real
-```
+| Tipo     | Nome                    | Uso                                                        |
+|----------|-------------------------|------------------------------------------------------------|
+| Secret   | `HOSTINGER_WEBHOOK_URL` | URL de Auto Deployment da Hostinger (chamada após publicar) |
+| Variable | `SITE_URL`              | URL testada no fim (padrão `https://crmdemo.creativebox.com.br`) |
 
 ### Observações
 
-- O deploy cria `.ftp-deploy-sync-state.json` no servidor para enviar apenas diferenças. Não apague esse arquivo.
 - Se uma alteração não aparecer, limpe o cache em hPanel → **Desempenho → CDN**.
-- Como alternativa ao FTP, a Hostinger tem a opção **Avançado → Git**, que puxa o repositório. Nesse caso, aponte para a pasta `public/` ou ajuste o diretório de instalação.
+- Para testar o deploy manualmente: `gh workflow run deploy.yml` e depois `gh run watch`.

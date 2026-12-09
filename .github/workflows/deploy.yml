@@ -1,5 +1,8 @@
 name: Deploy Hostinger
 
+# Fluxo: main → validação → branch "deploy" (só o conteúdo de public/) → Hostinger Git
+# Na Hostinger (hPanel → Avançado → Git), configure o repositório com a branch "deploy".
+
 on:
   push:
     branches: [main]
@@ -7,15 +10,14 @@ on:
       - "public/**"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: "Apenas simular o envio (não altera o servidor)"
-        type: boolean
-        default: false
 
 concurrency:
   group: deploy-hostinger
   cancel-in-progress: false
+
+env:
+  DEPLOY_BRANCH: deploy
+  SITE_URL: ${{ vars.SITE_URL || 'https://crmdemo.creativebox.com.br' }}
 
 jobs:
   validate:
@@ -44,54 +46,73 @@ jobs:
           EOF
           node --check /tmp/app.js
 
-  deploy:
-    name: Enviar para Hostinger (FTP)
+  publish:
+    name: Publicar branch deploy
     needs: validate
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     environment:
       name: production
-      url: ${{ vars.SITE_URL }}
+      url: ${{ env.SITE_URL }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      - name: Conferir configuração
-        id: cfg
-        env:
-          FTP_SERVER: ${{ secrets.FTP_SERVER }}
-          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
-          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+      - name: Atualizar branch deploy com o conteúdo de public/
+        id: push
         run: |
-          missing=""
-          [ -z "$FTP_SERVER" ] && missing="$missing FTP_SERVER"
-          [ -z "$FTP_USERNAME" ] && missing="$missing FTP_USERNAME"
-          [ -z "$FTP_PASSWORD" ] && missing="$missing FTP_PASSWORD"
-          if [ -n "$missing" ]; then
-            echo "::warning::Deploy ignorado. Secrets não configurados:$missing (veja o README)."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          SRC_SHA=$(git rev-parse --short HEAD)
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          WORK=$(mktemp -d)
+          if git ls-remote --exit-code --heads origin "$DEPLOY_BRANCH" >/dev/null; then
+            git worktree add "$WORK" "origin/$DEPLOY_BRANCH"
+            git -C "$WORK" checkout -B "$DEPLOY_BRANCH"
           else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+            git worktree add --detach "$WORK"
+            git -C "$WORK" checkout --orphan "$DEPLOY_BRANCH"
           fi
 
-      - name: Publicar via FTP
-        if: steps.cfg.outputs.ready == 'true'
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ${{ secrets.FTP_SERVER }}
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          port: ${{ vars.FTP_PORT || 21 }}
-          protocol: ${{ vars.FTP_PROTOCOL || 'ftp' }}
-          local-dir: ./public/
-          server-dir: ${{ vars.FTP_SERVER_DIR || './' }}
-          dry-run: ${{ inputs.dry_run || false }}
-          log-level: standard
+          # Espelha public/ na raiz da branch (inclui arquivos ocultos como .htaccess)
+          find "$WORK" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a public/. "$WORK/"
+
+          cd "$WORK"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nenhuma mudança no site."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -q -m "Deploy ${SRC_SHA} (main)"
+            git push origin "HEAD:$DEPLOY_BRANCH"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Branch $DEPLOY_BRANCH atualizada com public/ de ${SRC_SHA}"
+          fi
+
+      - name: Acionar deploy na Hostinger (webhook)
+        env:
+          HOSTINGER_WEBHOOK_URL: ${{ secrets.HOSTINGER_WEBHOOK_URL }}
+        run: |
+          if [ -z "$HOSTINGER_WEBHOOK_URL" ]; then
+            echo "::notice::Secret HOSTINGER_WEBHOOK_URL não configurado. Use o webhook de Auto Deployment da Hostinger no GitHub ou clique em Deploy no hPanel."
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$HOSTINGER_WEBHOOK_URL")
+          echo "Webhook Hostinger: HTTP $code"
+          case "$code" in 2*) ;; *) echo "::warning::Webhook da Hostinger respondeu HTTP $code";; esac
 
       - name: Testar site publicado
-        if: steps.cfg.outputs.ready == 'true' && vars.SITE_URL != '' && !inputs.dry_run
         run: |
-          sleep 5
-          code=$(curl -s -o /tmp/page.html -w '%{http_code}' "${{ vars.SITE_URL }}")
-          echo "HTTP $code"
-          test "$code" = "200" || { echo "::error::Site respondeu HTTP $code"; exit 1; }
-          grep -q "Simulador B2B | Creative Box" /tmp/page.html || { echo "::error::Página publicada não é o simulador (verifique FTP_SERVER_DIR ou limpe o cache da CDN)"; exit 1; }
-          echo "::notice::Publicado em ${{ vars.SITE_URL }}"
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /tmp/page.html -w '%{http_code}' "$SITE_URL/?t=$(date +%s)")
+            if [ "$code" = "200" ] && grep -q "Simulador B2B | Creative Box" /tmp/page.html; then
+              echo "::notice::Simulador no ar em $SITE_URL"
+              exit 0
+            fi
+            echo "Tentativa $i: HTTP $code"; sleep 10
+          done
+          echo "::warning::$SITE_URL ainda não serve o simulador. Confira a branch configurada na Hostinger e clique em Deploy no hPanel."

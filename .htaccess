@@ -1,0 +1,11 @@
+# Usado quando a Hostinger publica a branch "main" inteira (Git deploy).
+# Serve o conteúdo de public/ na raiz e bloqueia os arquivos do repositório.
+Options -Indexes
+DirectoryIndex index.html
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^(README\.md|\.git|\.github|\.gitignore|\.htmlvalidate\.json)(/|$) - [F,L]
+  RewriteCond %{REQUEST_URI} !^/public/
+  RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
