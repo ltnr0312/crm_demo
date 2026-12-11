@@ -3,14 +3,15 @@
 Simulador comercial interativo para reuniões com clientes. Ele mostra a jornada de um comprador B2B, da landing page de captação até a oportunidade qualificada no WhatsApp do vendedor e no CRM.
 
 - **Produção:** https://crmdemo.creativebox.com.br (subdomínio na Hostinger, via Git)
-- **Stack:** um único `index.html` estático (HTML, CSS e JS puros, sem build e sem dependências)
+- **Stack:** `index.html` estático com HTML, CSS e JS puros e arquivos de imagem locais.
 - **Dados:** 100% fictícios. Nada é enviado ou armazenado fora do navegador.
 
 ## Estrutura
 
 ```
 public/              → tudo que vai para o servidor
-  index.html         → simulador (logo embutido em base64)
+  index.html         → simulador
+  creativebox-logo.png e creativebox-engine.webp → identidade visual compartilhada com o site
   og-image.png       → imagem social 1200×627 (og:image / twitter:image)
   .htaccess          → sem cache no HTML
   robots.txt         → libera todos os crawlers (necessário para o preview do LinkedIn)
@@ -40,6 +41,8 @@ python3 -m http.server 8080 --directory public
 | `roteiro`    | `1`                  | Abre o painel de roteiro com cronômetro de 2 min |
 
 Atalhos: `S` simular · `R` reiniciar · `1`/`2`/`3` exemplos · `P` roteiro · `F` tela cheia.
+
+Os controles de roteiro, tela cheia e personalização do cliente ficam em **Ferramentas de apresentação**, no rodapé.
 
 ## Deploy (GitHub Actions → Hostinger Git)
 
