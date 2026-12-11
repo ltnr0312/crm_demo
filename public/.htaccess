@@ -1,9 +1,8 @@
 Options -Indexes
 DirectoryIndex index.html
 
-# Demonstração comercial: fora dos buscadores e sempre na versão mais recente
+# Sempre servir a versão mais recente do HTML
 <IfModule mod_headers.c>
-  Header set X-Robots-Tag "noindex, nofollow"
   <FilesMatch "\.html$">
     Header set Cache-Control "no-cache, must-revalidate"
   </FilesMatch>

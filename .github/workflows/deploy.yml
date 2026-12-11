@@ -28,7 +28,7 @@ jobs:
 
       - name: Verificar arquivos obrigatórios
         run: |
-          for f in public/index.html public/.htaccess public/robots.txt; do
+          for f in public/index.html public/.htaccess public/robots.txt public/og-image.png; do
             test -s "$f" || { echo "::error file=$f::Arquivo ausente ou vazio"; exit 1; }
           done
 

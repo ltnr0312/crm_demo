@@ -11,8 +11,9 @@ Simulador comercial interativo para reuniões com clientes. Ele mostra a jornada
 ```
 public/              → tudo que vai para o servidor
   index.html         → simulador (logo embutido em base64)
-  .htaccess          → noindex + sem cache no HTML
-  robots.txt         → bloqueia buscadores no subdomínio
+  og-image.png       → imagem social 1200×627 (og:image / twitter:image)
+  .htaccess          → sem cache no HTML
+  robots.txt         → libera todos os crawlers (necessário para o preview do LinkedIn)
 .github/workflows/
   deploy.yml         → validação + publicação da branch deploy
 .htaccess            → fallback: se a Hostinger publicar a main, serve public/ e bloqueia o resto
